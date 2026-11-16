@@ -85,6 +85,28 @@ def _():
     assert empty.reason("10.4.1.1")
 
 
+@check("scope parses addresses; hostnames and look-alikes are never in scope")
+def _():
+    # The failure this prevents: str.startswith treating "10.4.evil.com" as
+    # inside 10.4. and a deny of 10.4.1.1 also blocking 10.4.1.100.
+    scope = network_mod.Scope(allow=("10.4.",), deny=("10.4.1.1",))
+    assert scope.contains("10.4.7.7")
+    for bad in ("10.4.evil.com", "10.40.0.1", "10.4", "10.4.1.1", "10.4.1.1 ",
+                "::ffff:10.4.7.7x", "", "localhost"):
+        assert not scope.contains(bad), f"{bad!r} wrongly in scope"
+    assert scope.contains("10.4.1.100"), "deny of one host blocked a different host"
+    assert not scope.contains("10.4.1.1")
+    assert scope.reason("10.4.evil.com")
+    cidr = network_mod.Scope(allow=("10.4.1.0/24",))
+    assert cidr.contains("10.4.1.200") and not cidr.contains("10.4.2.1")
+    try:
+        network_mod.Scope(allow=("10.4.x.",))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a malformed scope entry must fail at construction")
+
+
 @check("an explicit exclusion beats the inclusion list")
 def _():
     scope = network_mod.Scope(allow=("10.4.",), deny=("10.4.1.9",))

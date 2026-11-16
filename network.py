@@ -37,6 +37,7 @@ captured traffic; RESULTS.md says it is not implemented rather than returning
 a fabricated hash.
 """
 
+import ipaddress
 import random
 from dataclasses import dataclass, field
 
@@ -129,21 +130,53 @@ class Scope:
     def __init__(self, allow=("10.4.",), deny=()):
         self.allow = tuple(allow)
         self.deny = tuple(deny)
+        self._allow = tuple(self._network(entry) for entry in self.allow)
+        self._deny = tuple(self._network(entry) for entry in self.deny)
+
+    @staticmethod
+    def _network(entry):
+        """Parse a scope entry as a network. Accepts CIDR ("10.4.0.0/16"), a
+        single address, or the legacy dotted prefix ("10.4." means 10.4.0.0/16).
+        Anything else raises ValueError, so a typo fails at construction."""
+        text = str(entry).strip()
+        if "/" not in text and text.endswith("."):
+            octets = [o for o in text.split(".") if o != ""]
+            if not 1 <= len(octets) <= 3:
+                raise ValueError(f"bad scope prefix: {entry!r}")
+            padded = octets + ["0"] * (4 - len(octets))
+            text = ".".join(padded) + f"/{8 * len(octets)}"
+        return ipaddress.ip_network(text, strict=False)
+
+    @staticmethod
+    def _address(target):
+        """Parse a target as an IP address; hostnames and junk are None, so they
+        are out of scope (default deny) rather than matched by string prefix."""
+        try:
+            return ipaddress.ip_address(str(target).strip())
+        except ValueError:
+            return None
+
+    def _hit(self, networks, address):
+        return any(address.version == n.version and address in n for n in networks)
 
     def contains(self, address):
-        text = str(address)
-        if any(text.startswith(prefix) for prefix in self.deny):
+        ip = self._address(address)
+        if ip is None:
             return False
-        return any(text.startswith(prefix) for prefix in self.allow)
+        if self._hit(self._deny, ip):
+            return False
+        return self._hit(self._allow, ip)
 
     def reason(self, address):
         text = str(address)
-        for prefix in self.deny:
-            if text.startswith(prefix):
-                return f"{text} is explicitly excluded from the engagement ({prefix}*)"
+        ip = self._address(text)
+        if ip is None:
+            return f"{text!r} is not an IP address; only IP targets can be in scope"
+        if self._hit(self._deny, ip):
+            return f"{text} is explicitly excluded from the engagement ({', '.join(self.deny)})"
         if not self.contains(text):
             return (f"{text} is outside the engagement scope "
-                    f"({', '.join(p + '*' for p in self.allow)})")
+                    f"({', '.join(self.allow)})")
         return None
 
     def to_dict(self):
