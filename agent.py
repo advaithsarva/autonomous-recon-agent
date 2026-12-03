@@ -36,7 +36,6 @@ finding without at least one. The report prints the evidence under each
 finding so a reader can check the claim rather than trust it.
 """
 
-import json
 from dataclasses import dataclass, field
 
 import tools as tools_mod
